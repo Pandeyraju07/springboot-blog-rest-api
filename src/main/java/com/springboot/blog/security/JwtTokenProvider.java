@@ -1,74 +1,70 @@
 package com.springboot.blog.security;
 
-import com.springboot.blog.exception.BlogAPIException;
 import io.jsonwebtoken.*;
-import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
+import lombok.Getter;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatus;
-import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
-import javax.crypto.SecretKey;
 import java.security.Key;
 import java.util.Date;
 
 @Component
 public class JwtTokenProvider {
 
-    @Value("${app.jwt-secret}")
+    @Value("${app.jwt.secret}")
     private String jwtSecret;
 
-    @Value("${app.jwt-expiration-milliseconds}")
-    private long jwtExpirationDate;
+    @Getter
+    @Value("${app.jwt.accessTokenExpirationMs}")
+    private long accessTokenExpirationMs;
 
-    // Generate JWT Token
-    public String generateToken(Authentication authentication) {
+    @Getter
+    @Value("${app.jwt.refreshTokenExpirationMs}")
+    private long refreshTokenExpirationMs;
 
-        String username = authentication.getName();
+    private Key key;
 
-        Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + jwtExpirationDate);
+    @PostConstruct
+    public void init() {
+        this.key = Keys.hmacShaKeyFor(jwtSecret.getBytes());
+    }
 
+    public String generateToken(String loginId) {
         return Jwts.builder()
-                .subject(username)
-                .issuedAt(now)
-                .expiration(expiryDate)
-                .signWith(key())
+                .setSubject(loginId)
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + accessTokenExpirationMs))
+                .signWith(key, SignatureAlgorithm.HS256)
                 .compact();
     }
 
-    // Extract Username from Token
-    public String getUsername(String token) {
-        return Jwts.parser()
-                .verifyWith((SecretKey) key())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload()
-                .getSubject();
+    public String generateRefreshToken(String loginId) {
+        return Jwts.builder()
+                .setSubject(loginId)
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + refreshTokenExpirationMs))
+                .signWith(key, SignatureAlgorithm.HS256)
+                .compact();
     }
 
-    // Validate JWT Token
     public boolean validateToken(String token) {
         try {
-            Jwts.parser()
-                    .verifyWith((SecretKey) key())
-                    .build()
-                    .parse(token);
+            Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(token);
             return true;
-        } catch (MalformedJwtException ex) {
-            throw new BlogAPIException(HttpStatus.BAD_REQUEST, "Invalid JWT token");
-        } catch (ExpiredJwtException ex) {
-            throw new BlogAPIException(HttpStatus.UNAUTHORIZED, "JWT token has expired");
-        } catch (UnsupportedJwtException ex) {
-            throw new BlogAPIException(HttpStatus.BAD_REQUEST, "JWT token is unsupported");
-        } catch (IllegalArgumentException ex) {
-            throw new BlogAPIException(HttpStatus.BAD_REQUEST, "JWT claims string is empty.");
+        } catch (JwtException | IllegalArgumentException e) {
+            return false;
         }
     }
 
-    // Signing Key Generator
-    private Key key() {
-        return Keys.hmacShaKeyFor(Decoders.BASE64.decode(jwtSecret));
+    public String extractLoginId(String token) {
+        Claims claims = Jwts.parserBuilder()
+                .setSigningKey(key)
+                .build()
+                .parseClaimsJws(token)
+                .getBody();
+        return claims.getSubject();
     }
+
 }

@@ -1,57 +1,40 @@
 package com.springboot.blog.controller;
 
-import com.springboot.blog.payload.CategoryDto;
+import com.springboot.blog.dto.*;
 import com.springboot.blog.service.CategoryService;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
-
 @RestController
-@RequestMapping("/api/v1/categories")
+@RequestMapping("/api/categories")
+@RequiredArgsConstructor
 public class CategoryController {
 
-    private CategoryService categoryService;
+    private final CategoryService categoryService;
 
-    public CategoryController(CategoryService categoryService) {
-        this.categoryService = categoryService;
+    @PostMapping("/create")
+    public ApiResponse create(@Valid @RequestBody CategoryReqDto dto) {
+        return categoryService.createCategory(dto);
     }
 
-    // Build Add Category REST API
-    @PostMapping
-    public ResponseEntity<CategoryDto> addCategory(@RequestBody CategoryDto categoryDto){
-        CategoryDto savedCategory = categoryService.addCategory(categoryDto);
-        return new ResponseEntity<>(savedCategory, HttpStatus.CREATED);
+    @GetMapping("/all")
+    public ApiResponse getAll() {
+        return categoryService.getAllCategories();
     }
 
-    // Build Get Category REST API
-    @GetMapping("{id}")
-    public ResponseEntity<CategoryDto> getCategory(@PathVariable("id") Long categoryId){
-        CategoryDto categoryDto = categoryService.getCategory(categoryId);
-        return ResponseEntity.ok(categoryDto);
+    @GetMapping("/{id}")
+    public ApiResponse getById(@PathVariable Long id) {
+        return categoryService.getCategoryById(id);
     }
 
-    // Build Get All Categories REST API
-    @GetMapping
-    public ResponseEntity<List<CategoryDto>> getCategories(){
-        return ResponseEntity.ok(categoryService.getAllCategories());
+    @PutMapping("/update/{id}")
+    public ApiResponse update(@PathVariable Long id, @Valid @RequestBody CategoryReqDto dto) {
+        return categoryService.updateCategory(dto, id);
     }
 
-    // Build Update Category REST API
-
-    @PutMapping("{id}")
-    public ResponseEntity<CategoryDto> updateCategory(@RequestBody CategoryDto categoryDto,
-                                                      @PathVariable("id") Long categoryId){
-        return ResponseEntity.ok(categoryService.updateCategory(categoryDto, categoryId));
-    }
-
-    // Build Delete Category REST API
-
-    @DeleteMapping("{id}")
-    public ResponseEntity<String> deleteCategory(@PathVariable("id") Long categoryId){
-        categoryService.deleteCategory(categoryId);
-        return ResponseEntity.ok("Category deleted successfully!.");
+    @DeleteMapping("/delete/{id}")
+    public ApiResponse delete(@PathVariable Long id) {
+        return categoryService.deleteCategoryById(id);
     }
 }
-

@@ -1,19 +1,17 @@
 package com.springboot.blog.service;
 
-import com.springboot.blog.payload.CategoryDto;
-
-import java.util.List;
+import com.springboot.blog.dto.ApiResponse;
+import com.springboot.blog.dto.CategoryReqDto;
 
 public interface CategoryService {
-    CategoryDto addCategory(CategoryDto categoryDto);
 
-    CategoryDto getCategory(Long categoryId);
+    ApiResponse createCategory(CategoryReqDto dto);
 
-    List<CategoryDto> getAllCategories();
+    ApiResponse getAllCategories();
 
-    CategoryDto updateCategory(CategoryDto categoryDto, Long categoryId);
+    ApiResponse getCategoryById(Long id);
 
-    void deleteCategory(Long categoryId);
+    ApiResponse updateCategory(CategoryReqDto dto, Long id);
+
+    ApiResponse deleteCategoryById(Long id);
 }
-
-

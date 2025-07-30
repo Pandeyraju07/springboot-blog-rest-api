@@ -1,19 +1,17 @@
 package com.springboot.blog.service;
 
-import com.springboot.blog.payload.CommentDto;
-
-import java.util.List;
+import com.springboot.blog.dto.ApiResponse;
+import com.springboot.blog.dto.CommentReqDto;
 
 public interface CommentService {
-    CommentDto createComment(long postId, CommentDto commentDto);
+    ApiResponse createComment(CommentReqDto dto);
 
-    List<CommentDto> getCommentsByPostId(long postId);
+    ApiResponse getCommentById(Long id);
 
-    CommentDto getCommentById(Long postId, Long commentId);
+    ApiResponse getCommentsByPostId(Long postId);
 
-    CommentDto updateComment(Long postId, long commentId, CommentDto commentRequest);
+    ApiResponse updateComment(Long id, CommentReqDto dto);
 
-    void deleteComment(Long postId, Long commentId);
+    ApiResponse deleteComment(Long id);
 }
-
 

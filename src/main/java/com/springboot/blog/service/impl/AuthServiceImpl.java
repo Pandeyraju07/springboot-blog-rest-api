@@ -1,95 +1,240 @@
-
 package com.springboot.blog.service.impl;
 
-import com.springboot.blog.entity.Role;
-import com.springboot.blog.entity.User;
-import com.springboot.blog.exception.BlogAPIException;
-import com.springboot.blog.payload.LoginDto;
-import com.springboot.blog.payload.RegisterDto;
-import com.springboot.blog.repository.RoleRepository;
-import com.springboot.blog.repository.UserRepository;
+import com.springboot.blog.dto.*;
+import com.springboot.blog.entity.*;
+import com.springboot.blog.repository.*;
 import com.springboot.blog.security.JwtTokenProvider;
 import com.springboot.blog.service.AuthService;
-import org.springframework.http.HttpStatus;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
+import com.springboot.blog.util.ApiResponseUtil;
+import com.springboot.blog.util.CustomResponseStatusCode;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.*;
 
 @Service
+@RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
 
-    private AuthenticationManager authenticationManager;
-    private UserRepository userRepository;
-    private RoleRepository roleRepository;
-    private PasswordEncoder passwordEncoder;
-    private JwtTokenProvider jwtTokenProvider;
+    private final UserRepository userRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final RoleRepository roleRepository;
+    private final OtpRepository otpRepository;
+    private final LoginHistoryRepository loginHistoryRepository;
+    private final OtpAuditLogRepository otpAuditLogRepository;
+    private final JwtTokenProvider jwtTokenProvider;
+    private final PasswordEncoder passwordEncoder;
+    private final HttpServletRequest request;
 
-
-    public AuthServiceImpl(AuthenticationManager authenticationManager,
-                           UserRepository userRepository,
-                           RoleRepository roleRepository,
-                           PasswordEncoder passwordEncoder,
-                           JwtTokenProvider jwtTokenProvider) {
-        this.authenticationManager = authenticationManager;
-        this.userRepository = userRepository;
-        this.roleRepository = roleRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.jwtTokenProvider = jwtTokenProvider;
-    }
+    private static final int OTP_EXPIRATION_MINUTES = 5;
+    private static final int OTP_RATE_LIMIT = 3;
+    private static final int OTP_WINDOW_MINUTES = 10;
+    private static final String USER_NOT_FOUND = "User not found";
 
     @Override
-    public String login(LoginDto loginDto) {
-
-        Authentication authentication = authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(
-                loginDto.getUsernameOrEmail(), loginDto.getPassword()));
-
-        SecurityContextHolder.getContext().setAuthentication(authentication);
-
-        String token = jwtTokenProvider.generateToken(authentication);
-
-        return token;
-    }
-
-    @Override
-    public String register(RegisterDto registerDto) {
-
-        // add check for username exists in database
-        if(userRepository.existsByUsername(registerDto.getUsername())){
-            throw new BlogAPIException(HttpStatus.CONFLICT, "Username is already exists!.");
+    public ApiResponse register(RegisterReqDto dto) {
+        if (userRepository.existsByLoginId(dto.getLoginId())) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.ALREADY_EXISTS, "Login ID already exists");
+        }
+        if (userRepository.existsByEmail(dto.getEmail())) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.ALREADY_EXISTS, "Email already registered");
+        }
+        if (userRepository.existsByMobile(dto.getMobile())) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.ALREADY_EXISTS, "Mobile number already registered");
         }
 
-        // add check for email exists in database
-        if(userRepository.existsByEmail(registerDto.getEmail())){
-            throw new BlogAPIException(HttpStatus.CONFLICT, "Email is already exists!.");
-        }
+        Role role = roleRepository.findById(dto.getRoleId())
+                .orElseThrow(() -> new RuntimeException("Role not found"));
 
-        User user = new User();
-        user.setName(registerDto.getName());
-        user.setUsername(registerDto.getUsername());
-        user.setEmail(registerDto.getEmail());
-        user.setPassword(passwordEncoder.encode(registerDto.getPassword()));
-
-        Set<Role> roles = new HashSet<>();
-        Role userRole = roleRepository.findByName("ROLE_USER").get();
-        roles.add(userRole);
-        user.setRoles(roles);
+        User user = User.builder().loginId(dto.getLoginId())
+                .password(passwordEncoder.encode(dto.getPassword()))
+                .email(dto.getEmail()).mobile(dto.getMobile()).role(role).isActive(true).build();
 
         userRepository.save(user);
+        return ApiResponseUtil.success("User registered successfully", null);
+    }
 
-        return "User registered successfully!.";
+    @Override
+    public ApiResponse login(LoginReqDto dto, String ipAddress) {
+        Optional<User> userOpt = userRepository.findByLoginId(dto.getLoginId());
+        if (userOpt.isEmpty()) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.NOT_FOUND, "User not found");
+        }
+
+        User user = userOpt.get();
+
+        if (!passwordEncoder.matches(dto.getPassword(), user.getPassword())) {
+            return ApiResponseUtil.failure(401, "Invalid credentials");
+        }
+
+        long recentOtpCount = otpRepository.countRecentRequests(
+                dto.getLoginId(),
+                new Date(System.currentTimeMillis() - OTP_WINDOW_MINUTES * 60 * 1000)
+        );
+
+        if (recentOtpCount >= OTP_RATE_LIMIT) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.TOO_MANY_REQUESTS, "Too many OTP requests. Please try again later.");
+        }
+
+        String otp = generateNumericOtp(6);
+        Date expiresAt = new Date(System.currentTimeMillis() + OTP_EXPIRATION_MINUTES * 60 * 1000);
+
+        OtpRequest otpRequest = OtpRequest.builder().loginId(dto.getLoginId())
+                .otp(otp).expiresAt(expiresAt).isVerified(false).build();
+
+        otpRepository.save(otpRequest);
+
+        otpAuditLogRepository.save(OtpAuditLog.builder()
+                .reqId(otpRequest.getId()).loginId(dto.getLoginId()).ipAddress(ipAddress)
+                .action("OTP_REQUESTED_LOGIN").success(true).timestamp(new Date()).build());
+
+        Map<String, Object> responseData = new HashMap<>();
+        responseData.put("reqId", otpRequest.getId());
+        responseData.put("otp", otp);
+
+        return ApiResponseUtil.success("OTP generated and sent successfully", responseData);
+    }
+
+
+    @Override
+    public ApiResponse generateOtp(OtpReqDto dto, String ipAddress) {
+        Optional<User> userOptional = userRepository.findByLoginId(dto.getLoginId());
+        if (userOptional.isEmpty()) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.NOT_FOUND, USER_NOT_FOUND);
+        }
+
+        long recentOtpRequests = otpRepository.countRecentRequests(
+                dto.getLoginId(), new Date(System.currentTimeMillis() - OTP_WINDOW_MINUTES * 60 * 1000));
+
+        if (recentOtpRequests >= OTP_RATE_LIMIT) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.TOO_MANY_REQUESTS,
+                    "Too many OTP requests. Try again later.");
+        }
+
+        String otp = generateNumericOtp(6);
+        Date expiresAt = new Date(System.currentTimeMillis() + OTP_EXPIRATION_MINUTES * 60 * 1000);
+
+        OtpRequest otpRequest = OtpRequest.builder().loginId(dto.getLoginId())
+                .otp(otp).expiresAt(expiresAt).isVerified(false).build();
+
+        otpRepository.save(otpRequest);
+
+        otpAuditLogRepository.save(OtpAuditLog.builder().reqId(otpRequest.getId())
+                .loginId(dto.getLoginId()).ipAddress(ipAddress).action("OTP_REQUEST")
+                .success(true).timestamp(new Date()).build());
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("reqId", otpRequest.getId());
+        data.put("otp", otp);
+
+        return ApiResponseUtil.success("OTP generated and sent successfully", data);
+    }
+
+    @Override
+    public ApiResponse resendOtp(OtpReqDto dto, String ipAddress) {
+        return generateOtp(dto, ipAddress);
+    }
+
+    @Override
+    public ApiResponse verifyOtp(OtpVerifyReqDto dto, String ipAddress) {
+        Optional<OtpRequest> optional = otpRepository.findById(dto.getReqId());
+        if (optional.isEmpty()) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.NOT_FOUND, "OTP request not found");
+        }
+
+        OtpRequest otpRequest = optional.get();
+
+        if (otpRequest.isVerified()) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.BAD_REQUEST, "OTP already used");
+        }
+
+        if (otpRequest.getExpiresAt().before(new Date())) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.UNAUTHORIZED, "OTP expired");
+        }
+
+        if (!otpRequest.getOtp().equals(dto.getOtp())) {
+            return ApiResponseUtil.failure(CustomResponseStatusCode.UNAUTHORIZED, "Invalid OTP");
+        }
+
+        otpRequest.setVerified(true);
+        otpRepository.save(otpRequest);
+
+        User user = userRepository.findByLoginId(otpRequest.getLoginId())
+                .orElseThrow(() -> new RuntimeException(USER_NOT_FOUND));
+
+        loginHistoryRepository.save(LoginHistory.builder()
+                .user(user)
+                .ipAddress(ipAddress)
+                .isLoggedIn(true)
+                .build());
+
+        String accessToken = jwtTokenProvider.generateToken(user.getLoginId());
+        String refreshToken = jwtTokenProvider.generateRefreshToken(user.getLoginId());
+        Date refreshTokenExpiry = new Date(System.currentTimeMillis() + jwtTokenProvider.getRefreshTokenExpirationMs());
+
+        refreshTokenRepository.findByUser(user).ifPresentOrElse(existing -> {
+            existing.setToken(refreshToken);
+            existing.setExpiryDate(refreshTokenExpiry);
+            refreshTokenRepository.save(existing);
+        }, () -> {
+            refreshTokenRepository.save(RefreshToken.builder()
+                    .user(user).token(refreshToken).expiryDate(refreshTokenExpiry).build());
+        });
+
+        return ApiResponseUtil.success("OTP verified successfully", AuthResDto.builder()
+                .accessToken(accessToken).refreshToken(refreshToken).tokenType("Bearer")
+                .expiresAt(new Date(System.currentTimeMillis() + jwtTokenProvider.getAccessTokenExpirationMs()))
+                .build());
+    }
+
+    @Override
+    public ApiResponse refreshToken(String refreshToken) {
+        if (!jwtTokenProvider.validateToken(refreshToken)) {
+            return ApiResponseUtil.failure(401, "Invalid refresh token");
+        }
+
+        RefreshToken token = refreshTokenRepository.findByToken(refreshToken)
+                .orElseThrow(() -> new RuntimeException("Refresh token not found"));
+
+        if (token.getExpiryDate().before(new Date())) {
+            refreshTokenRepository.delete(token);
+            return ApiResponseUtil.failure(401, "Refresh token expired");
+        }
+
+        String loginId = jwtTokenProvider.extractLoginId(refreshToken);
+        String newAccessToken = jwtTokenProvider.generateToken(loginId);
+
+        return ApiResponseUtil.success("Token refreshed", AuthResDto.builder()
+                .accessToken(newAccessToken).refreshToken(refreshToken).tokenType("Bearer")
+                .expiresAt(new Date(System.currentTimeMillis() + jwtTokenProvider.getAccessTokenExpirationMs()))
+                .build());
+    }
+
+    @Override
+    public ApiResponse logout(String token) {
+        refreshTokenRepository.findByToken(token).ifPresent(refreshTokenRepository::delete);
+        return ApiResponseUtil.success("Logout successful", null);
+    }
+
+    @Override
+    public ApiResponse logoutAllSessions(String loginId) {
+        Optional<User> optionalUser = userRepository.findByLoginId(loginId);
+        if (optionalUser.isEmpty()) {
+            return ApiResponseUtil.failure(404, USER_NOT_FOUND);
+        }
+
+        refreshTokenRepository.deleteByUser(optionalUser.get());
+        return ApiResponseUtil.success("All sessions revoked for user: " + loginId, null);
+    }
+
+    private String generateNumericOtp(int length) {
+        Random random = new Random();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < length; i++) {
+            sb.append(random.nextInt(10));
+        }
+        return sb.toString();
     }
 }
-
-
-// AuthenticationManager: Authenticates user credentials.
-    // UserRepository: Manages user data in the database.
-    // RoleRepository: Manages role data in the database.
-    // PasswordEncoder: Encodes and verifies passwords.
-    // JwtTokenProvider: Generates JWT tokens for authenticated users.
-

@@ -1,16 +1,12 @@
 package com.springboot.blog.repository;
 
 import com.springboot.blog.entity.Post;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
-import java.util.List;
-
 public interface PostRepository extends JpaRepository<Post, Long> {
+    Page<Post> findByIsActiveTrue(Pageable pageable);
 
-    List<Post> findByCategoryId(Long categoryId);
-
+    Page<Post> findByTitleContainingIgnoreCaseAndIsActiveTrue(String title, Pageable pageable);
 }
-    //Purpose: Handles database interactions for Post.
-    // Methods: Comes with out-of-the-box methods like save,
-    // findById, findAll, deleteById, etc.
-

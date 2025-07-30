@@ -1,20 +1,17 @@
 package com.springboot.blog.service;
 
-import com.springboot.blog.payload.PostDto;
-import com.springboot.blog.payload.PostResponse;
-
-import java.util.List;
+import com.springboot.blog.dto.ApiResponse;
+import com.springboot.blog.dto.PostReqDto;
 
 public interface PostService {
-    PostDto createPost(PostDto postDto);
 
-    PostResponse getAllPosts(int pageNo, int pageSize, String sortBy, String sortDir);
+    ApiResponse createPost(PostReqDto dto);
 
-    PostDto getPostById(long id);
+    ApiResponse getAllPosts(int page, int size, String sortBy, String sortDir, String keyword);
 
-    PostDto updatePost(PostDto postDto, long id);
+    ApiResponse getPostById(Long id);
 
-    void deletePostById(long id);
+    ApiResponse updatePost(PostReqDto dto, Long id);
 
-    List<PostDto> getPostsByCategory(Long categoryId);
+    ApiResponse deletePostById(Long id);
 }

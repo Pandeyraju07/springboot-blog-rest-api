@@ -1,92 +1,90 @@
 package com.springboot.blog.service.impl;
 
+import com.springboot.blog.dto.*;
 import com.springboot.blog.entity.Category;
 import com.springboot.blog.exception.ResourceNotFoundException;
-import com.springboot.blog.payload.CategoryDto;
 import com.springboot.blog.repository.CategoryRepository;
 import com.springboot.blog.service.CategoryService;
-import org.modelmapper.ModelMapper;
+import com.springboot.blog.service.GenericService;
+import com.springboot.blog.util.*;
+import lombok.RequiredArgsConstructor;
+import org.apache.logging.log4j.*;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.stream.Collectors;
-
 @Service
+@RequiredArgsConstructor
 public class CategoryServiceImpl implements CategoryService {
 
     private final CategoryRepository categoryRepository;
-    private final ModelMapper mapper;
+    private final GenericService genericService;
+    private final Logger logger = LogManager.getLogger(CategoryServiceImpl.class);
 
-    public CategoryServiceImpl(CategoryRepository categoryRepository, ModelMapper mapper) {
-        this.categoryRepository = categoryRepository;
-        this.mapper = mapper;
+    @Override
+    public ApiResponse createCategory(CategoryReqDto dto) {
+        try {
+            Category category = genericService.toCategoryEntity(dto);
+            category.setActive(true);
+            categoryRepository.save(category);
+            return ApiResponseUtil.success("Category created", null);
+        } catch (Exception e) {
+            UtilServices.programLog(logger, LogTypes.ERROR, "createCategory()", PrintTypes.REQUEST, e.toString());
+            return ApiResponseUtil.error("Error creating category: " + e.getMessage());
+        }
     }
 
     @Override
-    public CategoryDto addCategory(CategoryDto categoryDto) {
-        // Convert DTO to entity
-        Category category = mapToEntity(categoryDto);
-
-        // Save the category entity
-        Category savedCategory = categoryRepository.save(category);
-
-        // Convert entity back to DTO and return
-        return mapToDTO(savedCategory);
+    public ApiResponse getAllCategories() {
+        try {
+            List<Category> categories = categoryRepository.findByIsActiveTrue();
+            List<CategoryResDto> resDtos = categories.stream()
+                    .map(genericService::toCategoryDto).toList();
+            return ApiResponseUtil.success("Categories fetched", resDtos);
+        } catch (Exception e) {
+            UtilServices.programLog(logger, LogTypes.ERROR, "getAllCategories()", PrintTypes.REQUEST, e.toString());
+            return ApiResponseUtil.error("Error fetching categories: " + e.getMessage());
+        }
     }
 
     @Override
-    public CategoryDto getCategory(Long categoryId) {
-        // Find the category by ID or throw exception if not found
-        Category category = categoryRepository.findById(categoryId)
-                .orElseThrow(() -> new ResourceNotFoundException("Category", "id", categoryId));
-        return mapToDTO(category);
+    public ApiResponse getCategoryById(Long id) {
+        try {
+            Category category = categoryRepository.findById(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Category", "id", id));
+            return ApiResponseUtil.success("Category found", genericService.toCategoryDto(category));
+        } catch (Exception e) {
+            UtilServices.programLog(logger, LogTypes.ERROR, "getCategoryById()", PrintTypes.REQUEST, e.toString());
+            return ApiResponseUtil.error("Error fetching category: " + e.getMessage());
+        }
     }
 
     @Override
-    public List<CategoryDto> getAllCategories() {
-        // Fetch all categories and map them to DTOs
-        List<Category> categories = categoryRepository.findAll();
-        return categories.stream()
-                .map(this::mapToDTO)
-                .collect(Collectors.toList());
+    public ApiResponse updateCategory(CategoryReqDto dto, Long id) {
+        try {
+            Category category = categoryRepository.findById(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Category", "id", id));
+            category.setName(dto.getName());
+            category.setDescription(dto.getDescription());
+            category.setUpdatedBy(dto.getUpdatedBy());
+            categoryRepository.save(category);
+            return ApiResponseUtil.success("Category updated", null);
+        } catch (Exception e) {
+            UtilServices.programLog(logger, LogTypes.ERROR, "updateCategory()", PrintTypes.REQUEST, e.toString());
+            return ApiResponseUtil.error("Error updating category: " + e.getMessage());
+        }
     }
 
     @Override
-    public CategoryDto updateCategory(CategoryDto categoryDto, Long categoryId) {
-        // Find the existing category by ID
-        Category existingCategory = categoryRepository.findById(categoryId)
-                .orElseThrow(() -> new ResourceNotFoundException("Category", "id", categoryId));
-
-        // Update category fields
-        existingCategory.setName(categoryDto.getName());
-        existingCategory.setDescription(categoryDto.getDescription());
-
-        // Save the updated category
-        Category updatedCategory = categoryRepository.save(existingCategory);
-
-        // Convert entity to DTO and return
-        return mapToDTO(updatedCategory);
-    }
-
-    @Override
-    public void deleteCategory(Long categoryId) {
-        // Find the category by ID
-        Category category = categoryRepository.findById(categoryId)
-                .orElseThrow(() -> new ResourceNotFoundException("Category", "id", categoryId));
-
-        // Delete the category
-        categoryRepository.delete(category);
-    }
-
-    // Convert Entity to DTO
-    private CategoryDto mapToDTO(Category category) {
-        return mapper.map(category, CategoryDto.class);
-    }
-
-    // Convert DTO to Entity
-    private Category mapToEntity(CategoryDto categoryDto) {
-        return mapper.map(categoryDto, Category.class);
+    public ApiResponse deleteCategoryById(Long id) {
+        try {
+            Category category = categoryRepository.findById(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Category", "id", id));
+            category.setActive(false);
+            categoryRepository.save(category);
+            return ApiResponseUtil.success("Category deleted", null);
+        } catch (Exception e) {
+            UtilServices.programLog(logger, LogTypes.ERROR, "deleteCategoryById()", PrintTypes.REQUEST, e.toString());
+            return ApiResponseUtil.error("Error deleting category: " + e.getMessage());
+        }
     }
 }
-
-
