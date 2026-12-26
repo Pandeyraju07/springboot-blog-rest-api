@@ -24,8 +24,8 @@ This is a **Blog Application** built using **Spring Boot** as the backend. The a
 
 ### 1️⃣ Clone the Repository
 ```bash
-git clone https://github.com/yourusername/blog-application.git
-cd blog-application
+git clone https://github.com/Pandeyraju07/springboot-blog-rest-api.git
+cd springboot-blog-rest-api/springboot-blog-rest-api
 ```
 
 ### 2️⃣ Configure Database
